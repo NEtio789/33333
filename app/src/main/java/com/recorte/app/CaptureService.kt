@@ -1,11 +1,14 @@
 package com.recorte.app
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +22,10 @@ class CaptureService : AccessibilityService() {
 
     private var overlay: SelectionView? = null
     private val handler = Handler(Looper.getMainLooper())
+
+    // Para no guardar dos veces la misma selección (p. ej. Copiar y luego Compartir)
+    private var lastRect: Rect? = null
+    private var lastUri: Uri? = null
 
     override fun onServiceConnected() {
         instance = this
@@ -61,12 +68,13 @@ class CaptureService : AccessibilityService() {
     }
 
     private fun showOverlay(bmp: Bitmap) {
+        lastRect = null
+        lastUri = null
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val view = SelectionView(
             this, bmp,
-            onSave = { rect ->
-                save(bmp, rect)
-                removeOverlay()
+            onAction = { action, rect ->
+                if (handle(action, bmp, rect)) removeOverlay()
             },
             onCancel = { removeOverlay() }
         )
@@ -94,8 +102,35 @@ class CaptureService : AccessibilityService() {
         overlay = null
     }
 
-    private fun save(bmp: Bitmap, r: Rect) {
-        try {
+    /** Devuelve true si la acción se completó y se puede cerrar la vista. */
+    private fun handle(action: CaptureAction, bmp: Bitmap, r: Rect): Boolean {
+        val uri = saveToGallery(bmp, r) ?: return false
+        when (action) {
+            CaptureAction.SAVE -> toast("Guardado en Pictures/Recorte")
+            CaptureAction.COPY -> {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newUri(contentResolver, "Recorte", uri))
+                toast("Copiado al portapapeles")
+            }
+            CaptureAction.SHARE -> {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri("", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(send, "Compartir captura")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(chooser)
+            }
+        }
+        return true
+    }
+
+    private fun saveToGallery(bmp: Bitmap, r: Rect): Uri? {
+        val cached = lastUri
+        if (cached != null && lastRect == r) return cached
+        return try {
             val crop = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "Recorte_${System.currentTimeMillis()}.png")
@@ -105,14 +140,18 @@ class CaptureService : AccessibilityService() {
             val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             if (uri == null) {
                 toast("No se pudo guardar")
-                return
+                null
+            } else {
+                contentResolver.openOutputStream(uri)?.use {
+                    crop.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                lastRect = Rect(r)
+                lastUri = uri
+                uri
             }
-            contentResolver.openOutputStream(uri)?.use {
-                crop.compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
-            toast("Guardado en Pictures/Recorte")
         } catch (e: Exception) {
             toast("Error al guardar: ${e.message}")
+            null
         }
     }
 
