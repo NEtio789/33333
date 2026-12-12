@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.MotionEvent
@@ -37,20 +38,27 @@ class SelectionView(
         strokeWidth = 2 * d
     }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val bluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E88E5.toInt() }
-    private val grayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF424242.toInt() }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 14 * d
-        textAlign = Paint.Align.CENTER
-    }
 
+    // Barra de herramientas minimalista y translúcida
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x73000000 }
+    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xB31E88E5.toInt() }
+    private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xF2FFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2 * d
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2FFFFFF.toInt() }
+
+    private val bar = RectF()
     private val cancelBtn = RectF()
+    private val fullBtn = RectF()
     private val copyBtn = RectF()
     private val shareBtn = RectF()
     private val saveBtn = RectF()
-    private val fullBtn = RectF()
-    private val allButtons = listOf(cancelBtn, copyBtn, shareBtn, saveBtn, fullBtn)
+    private val allButtons = listOf(cancelBtn, fullBtn, copyBtn, shareBtn, saveBtn)
 
     private var sel: RectF? = null
     private var pressed: RectF? = null
@@ -74,18 +82,8 @@ class SelectionView(
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        val gap = 8 * d
-        val bh = 48 * d
-        val bw = ((w - 5 * gap) / 4f).coerceAtMost(110 * d)
-        val left = (w - (4 * bw + 3 * gap)) / 2f
-        val top = h - 96 * d - bh
-        listOf(cancelBtn, copyBtn, shareBtn, saveBtn).forEachIndexed { i, r ->
-            val l = left + i * (bw + gap)
-            r.set(l, top, l + bw, top + bh)
-        }
-        val fw = 200 * d
-        fullBtn.set((w - fw) / 2f, 72 * d, (w + fw) / 2f, 72 * d + 44 * d)
         if (sel == null) sel = defaultSel()
+        layoutToolbar()
     }
 
     private fun defaultSel() =
@@ -96,7 +94,35 @@ class SelectionView(
         return s.left <= 1f && s.top <= 1f && s.right >= width - 1f && s.bottom >= height - 1f
     }
 
+    /**
+     * La barra va abajo; si el cuadro de selección llega hasta ahí y hay espacio
+     * arriba, se mueve arriba para no tapar lo que estás seleccionando.
+     */
+    private fun layoutToolbar() {
+        if (width == 0) return
+        val size = 44 * d
+        val gap = 6 * d
+        val pad = 6 * d
+        val n = allButtons.size
+        val barW = n * size + (n - 1) * gap + 2 * pad
+        val barH = size + 2 * pad
+        val left = (width - barW) / 2f
+        val bottomTop = height - 88 * d - barH
+        val topTop = 52 * d
+        val s = sel
+        val atTop = s != null &&
+                s.bottom > bottomTop - 8 * d &&
+                s.top > topTop + barH + 8 * d
+        val top = if (atTop) topTop else bottomTop
+        bar.set(left, top, left + barW, top + barH)
+        allButtons.forEachIndexed { i, r ->
+            val l = left + pad + i * (size + gap)
+            r.set(l, top + pad, l + size, top + pad + size)
+        }
+    }
+
     override fun onDraw(c: Canvas) {
+        layoutToolbar()
         val p = progress
         val w = width.toFloat()
         val h = height.toFloat()
@@ -129,23 +155,100 @@ class SelectionView(
             c.drawRect(full, flashPaint)
         }
 
-        // Botones, con aparición suave
+        // Barra de herramientas, con aparición suave
         val layer = c.saveLayerAlpha(0f, 0f, w, h, (255 * p).toInt())
-        drawButton(c, cancelBtn, "Cancelar", grayPaint)
-        drawButton(c, copyBtn, "Copiar", grayPaint)
-        drawButton(c, shareBtn, "Compartir", grayPaint)
-        drawButton(c, saveBtn, "Guardar", bluePaint)
-        drawButton(c, fullBtn, if (isFull()) "Ajustar área" else "Pantalla completa", grayPaint)
+        drawToolbar(c)
         c.restoreToCount(layer)
     }
 
-    private fun drawButton(c: Canvas, r: RectF, label: String, bg: Paint) {
-        c.drawRoundRect(r, 12 * d, 12 * d, bg)
-        val ty = r.centerY() - (textPaint.ascent() + textPaint.descent()) / 2
-        c.drawText(label, r.centerX(), ty, textPaint)
+    private fun drawToolbar(c: Canvas) {
+        val radius = bar.height() / 2f
+        c.drawRoundRect(bar, radius, radius, barPaint)
+        c.drawCircle(saveBtn.centerX(), saveBtn.centerY(), saveBtn.width() / 2f, accentPaint)
+        if (isFull()) {
+            c.drawCircle(fullBtn.centerX(), fullBtn.centerY(), fullBtn.width() / 2f, activePaint)
+        }
+        drawCancelIcon(c, cancelBtn)
+        drawFullIcon(c, fullBtn)
+        drawCopyIcon(c, copyBtn)
+        drawShareIcon(c, shareBtn)
+        drawSaveIcon(c, saveBtn)
+    }
+
+    private val h9 get() = 9 * d
+
+    private fun drawCancelIcon(c: Canvas, r: RectF) {
+        val x = r.centerX()
+        val y = r.centerY()
+        val h = h9 - 1 * d
+        c.drawLine(x - h, y - h, x + h, y + h, iconPaint)
+        c.drawLine(x - h, y + h, x + h, y - h, iconPaint)
+    }
+
+    private fun drawFullIcon(c: Canvas, r: RectF) {
+        val x = r.centerX()
+        val y = r.centerY()
+        val h = h9
+        val len = 5 * d
+        corner(c, x - h, y - h, 1, 1, len)
+        corner(c, x + h, y - h, -1, 1, len)
+        corner(c, x - h, y + h, 1, -1, len)
+        corner(c, x + h, y + h, -1, -1, len)
+    }
+
+    private fun corner(c: Canvas, x: Float, y: Float, dx: Int, dy: Int, len: Float) {
+        c.drawLine(x, y, x + dx * len, y, iconPaint)
+        c.drawLine(x, y, x, y + dy * len, iconPaint)
+    }
+
+    private fun drawCopyIcon(c: Canvas, r: RectF) {
+        val x = r.centerX()
+        val y = r.centerY()
+        val h = h9
+        val o = 5 * d
+        val front = RectF(x - h, y - h + o, x + h - o, y + h)
+        c.drawRoundRect(front, 2 * d, 2 * d, iconPaint)
+        val back = Path().apply {
+            moveTo(front.left + o, front.top)
+            lineTo(front.left + o, y - h)
+            lineTo(x + h, y - h)
+            lineTo(x + h, front.bottom - o)
+            lineTo(front.right, front.bottom - o)
+        }
+        c.drawPath(back, iconPaint)
+    }
+
+    private fun drawShareIcon(c: Canvas, r: RectF) {
+        val x = r.centerX()
+        val y = r.centerY()
+        val h = h9
+        val ax = x + h - 2 * d
+        val ay = y - h + 3 * d
+        val bx = x - h + 2 * d
+        val by = y
+        val cx = x + h - 2 * d
+        val cy = y + h - 3 * d
+        c.drawLine(bx, by, ax, ay, iconPaint)
+        c.drawLine(bx, by, cx, cy, iconPaint)
+        val dot = 3 * d
+        c.drawCircle(ax, ay, dot, dotPaint)
+        c.drawCircle(bx, by, dot, dotPaint)
+        c.drawCircle(cx, cy, dot, dotPaint)
+    }
+
+    private fun drawSaveIcon(c: Canvas, r: RectF) {
+        val x = r.centerX()
+        val y = r.centerY()
+        val h = h9
+        val tip = y + h - 6 * d
+        c.drawLine(x, y - h + 1 * d, x, tip, iconPaint)
+        c.drawLine(x - 5 * d, tip - 5 * d, x, tip, iconPaint)
+        c.drawLine(x + 5 * d, tip - 5 * d, x, tip, iconPaint)
+        c.drawLine(x - h, y + h, x + h, y + h, iconPaint)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        layoutToolbar()
         val x = e.x.coerceIn(0f, width.toFloat())
         val y = e.y.coerceIn(0f, height.toFloat())
         when (e.actionMasked) {
