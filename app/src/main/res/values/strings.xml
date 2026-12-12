@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Recorte</string>
+    <string name="service_desc">Permite a Recorte tomar una captura de pantalla para que puedas seleccionar y guardar solo una parte.</string>
+</resources>
